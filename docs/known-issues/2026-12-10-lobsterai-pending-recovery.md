@@ -125,6 +125,28 @@
 - 上游 issue：**#3358**（run 卡 reconciling 无超时兜底，2026.12.9 / dsh 运行时，OPEN）、**#3306/#3307**（插件注入上下文行 → 回合归属失败）、#3346（legacy reconciling 分类）。
 - 本机记忆条目：`viking://user/default/memories/entities/tools/lobsterai.md`（含 2026-12-06 与 2026-12-10 两轮排查的完整日志原文、备份路径与脚本清单）。
 
+## 8. 更正（2026-12-10 18:30）：终态丢失与模型无关
+
+当天晚些时候的本机实测推翻了 12-06 的「只有分组模型才丢终态」：
+
+| 会话 | 会话模型 | dispatch_started | terminal | outcome_unknown |
+| --- | --- | --- | --- | --- |
+| 8a659880 | `lobsterai-server/deepseek-flash` | 2 | 0 | 2 |
+| b461044f | `custom_3/npu/deepseek-v41-flash-1017-w4a8` | 1 | 0 | 1 |
+| 2da430b9 | 空（继承 agent/默认） | 1 | 0 | 1 |
+| 52b0b828 | `lobsterai-server/deepseek-flash` | 1 | 0 | 1 |
+
+合计 `dispatch_started` 5 次、`terminal` **0** 次。换了具体模型、甚至走 agent 默认，终态一样不到达。因此：
+
+- **T1 是全量问题**，不是某个模型分派分支的边角；优先级应提到最高（每条会话第二轮必被拦）。
+- **T2/T3 只是消除「分组分派额外的问题」**，不能解决主问题；前文以模型相关性作推断的那部分结论作废。
+
+### 本机临时缓解（不是修复）
+
+`D:\agent\lobsterai-fix\watch_stuck_runs.py`：常驻轮询（3s），结算条件为「run 非终态 + `cowork_sessions.status` 非 running + run 年龄 ≥ 4s + 最后一条消息静默 ≥ 2s + 无 `inputFence`」，结算时补 `finishedAt`、`statusVersion+1`，每次结算写 `watch_settled.jsonl` 便于回溯。开机自启用 Startup 目录下的 VBS（无窗口）。
+
+代价与边界：每轮结束后约 4~6 秒窗口内仍可能被拦（需等几秒再发）；进程被杀后失效；服务器侧一旦修好应立即停用，避免与官方收敛逻辑争抢。**真正的修复仍应落在 `observeRun` 的终态匹配与 `reconcileSession` 的收敛（T1）。**
+
 ---
 
 整理人：zcode（运维口径，2026-12-10 16:30 左右，基于本机实测）
